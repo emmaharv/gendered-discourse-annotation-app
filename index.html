@@ -188,13 +188,12 @@ const REQUIRED_COLS = [TEXT_COL, SCORE_COL];
 const READ_ONLY_COLS = new Set([TEXT_COL, SCORE_COL, PASSAGE_COL, PASSAGE_NO_COL, ID_COL]);
 const NOT_METADATA = new Set([TEXT_COL, PASSAGE_COL]);  // shown in the card body, not as chips
 const DEFAULT_VISIBLE = [GT_COL, FLAG_TYPE_COL, "Speaker Type (Baseline)", DAY_COL];  // score is already shown beside each sentence
-const GROUP_ORDER = ["Ground truth", "Baseline", "Baseline: theme relevance", "Position", "Other"];
+const GROUP_ORDER = ["Ground truth", "Baseline", "Position", "Other"];
 const MAX_SUGGESTIONS = 25;  // columns with at most this many distinct values get a suggestion dropdown
 
 function groupFor(col) {
   if (col === PASSAGE_NO_COL || col === ID_COL || col === DAY_COL) return "Position";
   if (col === GT_COL || col === FLAG_TYPE_COL || col.includes("(Ground Truth)")) return "Ground truth";
-  if (col.startsWith("Relevant to")) return "Baseline: theme relevance";
   if (col.endsWith("(Baseline)")) return "Baseline";
   return "Other";
 }
