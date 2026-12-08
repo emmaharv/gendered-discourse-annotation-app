@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Everything runs in the browser. This policy blocks the page from making any
+     network requests (fetch, XHR, images, forms…), so a loaded CSV can't leave the device. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Sentence Viewer</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --border: #e2e1dc; --chip: #f0efea; --accent: #b4410f;
+    --edited: #dcebfa; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9a9993;
+      --border: #33322f; --chip: #2a2a27; --accent: #f08a4b;
+      --edited: #1f3a57; --err: #e5675c;
+    }
+  }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+
+  /* --- open-file view --- */
+  .upload-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .box { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 28px; width: 100%; max-width: 460px; }
+  .box h1 { font-size: 18px; margin: 0 0 4px; }
+  .box p { color: var(--muted); margin: 0 0 18px; }
+  .box .privacy { font-size: 12px; margin: 14px 0 0; }
+  .drop { display: block; border: 2px dashed var(--border); border-radius: 10px; padding: 28px 16px; text-align: center; cursor: pointer; color: var(--muted); }
+  .drop.over { border-color: var(--accent); color: var(--text); }
+  .drop input { display: none; }
+  #fname { margin-top: 8px; font-weight: 600; color: var(--text); word-break: break-all; }
+  .go { margin-top: 16px; width: 100%; padding: 9px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .go:disabled { opacity: .5; cursor: default; }
+  .err { color: var(--err); margin-bottom: 12px; }
+
+  /* --- viewer --- */
+  .layout { display: grid; grid-template-columns: 300px 1fr; min-height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--border); padding: 16px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  main { padding: 16px 24px; max-width: 1100px; }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 6px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  label { display: block; font-size: 13px; }
+  input[type=text], input[type=number], select { width: 100%; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .group summary { padding: 6px 8px; cursor: pointer; font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  .group .cols { padding: 2px 8px 8px; }
+  .group .cols label { padding: 1px 0; word-break: break-all; }
+  .mini { font-size: 11px; color: var(--accent); cursor: pointer; background: none; border: none; padding: 0 0 0 6px; }
+  .legend { height: 12px; border-radius: 6px; border: 1px solid var(--border); }
+  .legend-labels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px; flex-wrap: wrap; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .sent { padding: 2px 4px; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; font-size: 15px; }
+  .score { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 12px; color: var(--muted); margin-right: 8px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .meta:empty { display: none; }
+  .chip { background: var(--chip); border-radius: 4px; padding: 1px 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .chip b { font-weight: 500; color: var(--muted); }
+  .chip.on { outline: 1px solid var(--accent); }
+  .chip.editable { cursor: text; }
+  .chip.editable:hover { box-shadow: inset 0 -1px 0 var(--accent); }
+  .chip.edited { background: var(--edited); }
+  .chip.edited b::after { content: "✎"; margin-left: 3px; color: var(--accent); }
+  .chip.editing { padding: 0 0 0 6px; outline: 1px solid var(--accent); }
+  .chip input.cell { width: 9em; padding: 0 4px; border: none; border-radius: 0 4px 4px 0; font: inherit; font-size: 12px; background: var(--panel); color: var(--text); }
+  .dl { display: block; width: 100%; text-align: center; margin-top: 8px; padding: 7px; border: none; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .toast { position: fixed; bottom: 16px; right: 16px; background: var(--err); color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .divider { font-size: 11px; color: var(--muted); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .05em; }
+  .compact .card { padding: 4px 10px; margin-bottom: 3px; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    main { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="upload-wrap" id="uploadView">
+  <div class="box">
+    <h1>Sentence viewer</h1>
+    <p>Open a CSV with a <code>sentence</code> column and a <code>prob</code> column. Every other column becomes toggleable metadata.</p>
+    <div class="err" id="uploadErr" hidden></div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,text/csv">
+      Drop a CSV here or click to choose
+      <div id="fname"></div>
+    </label>
+    <button class="go" id="go" disabled>Open</button>
+    <p class="privacy">Your file is processed entirely in this browser tab. It is never uploaded anywhere. Edits are lost if you close the tab, so download the CSV when you're done.</p>
+  </div>
+</div>
+
+<div class="layout" id="viewer" hidden>
+<aside>
+  <h1>Sentence viewer</h1>
+  <div class="sub" id="fileInfo"></div>
+  <button class="mini" style="padding:0;margin-top:6px" id="resetBtn">Load a different CSV…</button>
+
+  <h2>Edits</h2>
+  <div class="sub">Click any metadata value (except prob / pred_flag) to edit it. Enter saves, Esc cancels.</div>
+  <button class="dl" id="download">Download CSV (<span id="nEdits">0</span> edits)</button>
+
+  <h2>Highlight (prob)</h2>
+  <div class="legend" id="legend"></div>
+  <div class="legend-labels"><span>0</span><span>0.5</span><span>1</span></div>
+  <label style="margin-top:6px"><input type="checkbox" id="threshold"> Only highlight prob ≥ threshold</label>
+  <input type="number" id="thresh" min="0" max="1" step="0.05" value="0.5">
+
+  <h2>Filter &amp; sort</h2>
+  <label>Search text <input type="text" id="q" placeholder="substring…"></label>
+  <div class="row2" style="margin-top:6px">
+    <label>prob min <input type="number" id="min" min="0" max="1" step="0.05" value="0"></label>
+    <label>prob max <input type="number" id="max" min="0" max="1" step="0.05" value="1"></label>
+  </div>
+  <label style="margin-top:6px" id="flagLabel">Flags
+    <select id="flag">
+      <option value="all">All sentences</option>
+      <option value="pred">pred_flag = 1</option>
+      <option value="gt">gt_flag = 1</option>
+      <option value="fp">False positives (pred 1, gt 0)</option>
+      <option value="fn">False negatives (pred 0, gt 1)</option>
+    </select>
+  </label>
+  <label style="margin-top:6px">Sort
+    <select id="sort">
+      <option value="file">File order</option>
+      <option value="prob_desc">prob: high → low</option>
+      <option value="prob_asc">prob: low → high</option>
+    </select>
+  </label>
+  <label style="margin-top:6px"><input type="checkbox" id="compact"> Compact</label>
+  <label style="margin-top:6px"><input type="checkbox" id="passages" checked> Show passage breaks</label>
+
+  <h2>Metadata columns <button class="mini" id="allOn">all</button><button class="mini" id="allOff">none</button></h2>
+  <div id="groups"></div>
+</aside>
+
+<main id="main">
+  <div class="toolbar">
+    <div id="status" class="sub"></div>
+    <button class="mini" id="top" style="display:none">↑ Back to top</button>
+  </div>
+  <div id="list"></div>
+  <div id="sentinel" class="sub" style="padding:16px 0;text-align:center"></div>
+</main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div id="datalists"></div>
+
+<script>
+"use strict";
+// ======================================================================
+// Data layer (runs entirely in the browser; replaces the old Flask server)
+// ======================================================================
+const TEXT_COL = "sentence";
+const SCORE_COL = "prob";
+const REQUIRED_COLS = [TEXT_COL, SCORE_COL];
+const READ_ONLY_COLS = new Set([TEXT_COL, "prob", "pred_flag"]);
+const MAX_SUGGESTIONS = 25;  // columns with at most this many distinct values get a suggestion dropdown
+const DEFAULT_VISIBLE = ["prob", "pred_flag", "gt_flag", "line_no", "day"];
+
+// Strings pandas reads as missing by default.
+const NA_VALUES = new Set(["", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan",
+  "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null"]);
+const BOOL_VALUES = new Set(["True", "TRUE", "true", "False", "FALSE", "false"]);
+const INT_RE = /^[+-]?\d+$/;
+const NUM_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+// The loaded dataset. Cells are kept as their original CSV text (columnar), so
+// untouched cells are written back exactly as they were read. `edits` maps
+// "row\0col" -> the original text, to mark edited cells and detect reverts.
+let D = null;
+
+/** RFC 4180 CSV parser -> array of rows (arrays of strings). Skips blank lines. */
+function parseCSV(text) {
+  const rows = [], n = text.length;
+  let i = text.charCodeAt(0) === 0xFEFF ? 1 : 0, row = [];
+  const scan = k => { while (k < n) { const c = text.charCodeAt(k); if (c === 44 || c === 10 || c === 13) break; k++; } return k; };
+  while (i <= n) {
+    let field;
+    if (text.charCodeAt(i) === 34) {  // quoted field
+      let j = i + 1;
+      field = "";
+      for (;;) {
+        const q = text.indexOf('"', j);
+        if (q === -1) throw new Error("unterminated quoted field");
+        field += text.slice(j, q);
+        if (text.charCodeAt(q + 1) === 34) { field += '"'; j = q + 2; } else { j = q + 1; break; }
+      }
+      const k = scan(j);
+      field += text.slice(j, k);
+      i = k;
+    } else {
+      const k = scan(i);
+      field = text.slice(i, k);
+      i = k;
+    }
+    row.push(field);
+    const c = text.charCodeAt(i);
+    if (c === 44) { i++; continue; }
+    i += (c === 13 && text.charCodeAt(i + 1) === 10) ? 2 : 1;
+    if (!(row.length === 1 && row[0] === "")) rows.push(row);
+    row = [];
+  }
+  return rows;
+}
+
+function csvField(s) {
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+/** Pick a column type the way pandas would: bool, int, float or str. */
+function inferKind(arr) {
+  let allBool = true, allInt = true, allNum = true, anyMissing = false, any = false;
+  for (const v of arr) {
+    if (NA_VALUES.has(v)) { anyMissing = true; continue; }
+    any = true;
+    if (allBool && !BOOL_VALUES.has(v)) allBool = false;
+    if (allInt && !INT_RE.test(v)) allInt = false;
+    if (allNum && !NUM_RE.test(v)) allNum = false;
+    if (!allBool && !allNum) break;
+  }
+  if (!any) return "float";  // an all-blank column
+  if (allBool) return anyMissing ? "str" : "bool";
+  if (allInt) return "int";   // blanks allowed (like pandas' nullable Int64)
+  if (allNum) return "float";
+  return "str";
+}
+
+/** Typed value of a cell's text (null = missing). */
+function cellValue(col, raw) {
+  if (NA_VALUES.has(raw)) return null;
+  switch (D.kind[col]) {
+    case "bool": return raw.toLowerCase() === "true";
+    case "int": case "float": return NUM_RE.test(raw) ? Number(raw) : null;
+    default: return raw;
+  }
+}
+
+/** Value as shown in the UI: floats rounded to 3 decimals. */
+function displayValue(col, raw) {
+  const v = cellValue(col, raw);
+  if (typeof v === "number" && D.kind[col] === "float") return Math.round(v * 1000) / 1000;
+  return v;
+}
+
+function numeric(col, raw) {
+  const v = cellValue(col, raw);
+  return typeof v === "boolean" ? +v : typeof v === "number" ? v : NaN;
+}
+
+function groupFor(col) {
+  if (col.startsWith("gt_flag")) return "Ground truth";
+  if (/(_manual|_roberta|_bart)$/.test(col) || col.startsWith("speaker_type") || col === "prob" || col === "pred_flag")
+    return "Annotations";
+  return "Position & length";
+}
+
+function columnInfo() {
+  const info = {};
+  for (const c of D.headers) {
+    if (c === TEXT_COL) continue;
+    const entry = { editable: !READ_ONLY_COLS.has(c), options: [] };
+    if (entry.editable) {
+      const seen = new Set();
+      for (const raw of D.cols[c]) {
+        const v = displayValue(c, raw);
+        if (v == null) continue;
+        seen.add(String(v));
+        if (seen.size > MAX_SUGGESTIONS) break;
+      }
+      if (seen.size <= MAX_SUGGESTIONS) entry.options = [...seen].sort();
+    }
+    info[c] = entry;
+  }
+  return info;
+}
+
+function loadCSV(text, name) {
+  const table = parseCSV(text);
+  if (!table.length) throw new Error("the file is empty");
+  const rawHeaders = table[0];
+  // Name blank headers and de-duplicate repeats like pandas does ("x", "x.1", …).
+  const seen = new Map();
+  const headers = rawHeaders.map((h, i) => {
+    let name = h === "" ? `Unnamed: ${i}` : h;
+    if (seen.has(name)) { let k = seen.get(name); while (seen.has(`${name}.${k}`)) k++; seen.set(name, k + 1); name = `${name}.${k}`; }
+    seen.set(name, seen.get(name) || 1);
+    return name;
+  });
+  const missing = REQUIRED_COLS.filter(c => !headers.includes(c));
+  if (missing.length) throw new Error(`CSV is missing required column(s): ${missing.join(", ")}`);
+
+  const n = table.length - 1, cols = {};
+  headers.forEach((h, j) => {
+    const arr = new Array(n);
+    for (let r = 0; r < n; r++) arr[r] = table[r + 1][j] ?? "";
+    cols[h] = arr;
+  });
+  const kind = {};
+  for (const h of headers) kind[h] = inferKind(cols[h]);
+  kind[TEXT_COL] = "str";
+  kind[SCORE_COL] = "float";
+
+  D = { name, headers, rawHeaders, cols, kind, n, edits: new Map(), dirty: false };
+  D.prob = Float64Array.from(cols[SCORE_COL], raw => NUM_RE.test(raw) ? Number(raw) : NaN);
+  D.lower = cols[TEXT_COL].map(s => s.toLowerCase());
+  D.groups = {};
+  for (const c of headers) if (c !== TEXT_COL) (D.groups[groupFor(c)] ||= []).push(c);
+  D.colInfo = columnInfo();
+  D.hasFlags = headers.includes("pred_flag") && headers.includes("gt_flag");
+}
+
+/** Convert typed text to a value that fits the column's type -> {v, raw}. Throws on bad input. */
+function parseEdit(col, input) {
+  const raw = input.trim(), kind = D.kind[col];
+  if (kind === "bool") {
+    const low = raw.toLowerCase();
+    if (low === "true" || low === "1") return { v: true, raw: "True" };
+    if (low === "false" || low === "0") return { v: false, raw: "False" };
+    throw new Error(`${col} must be true/false`);
+  }
+  if (kind === "int" || kind === "float") {
+    if (raw === "") return { v: null, raw: "" };
+    if (!NUM_RE.test(raw)) throw new Error(`${col} must be a number`);
+    const x = Number(raw);
+    if (kind === "int") {
+      if (!Number.isInteger(x)) throw new Error(`${col} must be a whole number`);
+      return { v: x, raw: String(x) };
+    }
+    // Write whole numbers as "1.0" to match the rest of a float column.
+    return { v: x, raw: Number.isInteger(x) && Math.abs(x) < 1e16 ? x.toFixed(1) : String(x) };
+  }
+  return raw === "" ? { v: null, raw: "" } : { v: raw, raw };
+}
+
+const editKey = (row, col) => row + "\u0000" + col;
+
+function applyEdit(row, col, input) {
+  if (!(col in D.cols) || READ_ONLY_COLS.has(col)) throw new Error(`${col} can't be edited`);
+  if (!(row >= 0 && row < D.n)) throw new Error("Row out of range");
+  const { v, raw } = parseEdit(col, input);
+  const key = editKey(row, col);
+  const original = D.edits.has(key) ? D.edits.get(key) : D.cols[col][row];
+  if (v === cellValue(col, original)) {   // changed back to the original value
+    D.cols[col][row] = original;
+    D.edits.delete(key);
+  } else {
+    D.cols[col][row] = raw;
+    D.edits.set(key, original);
+  }
+  D.dirty = true;
+  return { value: displayValue(col, D.cols[col][row]), edited: D.edits.has(key) };
+}
+
+function matchingIds({ sort, min, max, q, flag }) {
+  const lo = Number.isFinite(parseFloat(min)) ? parseFloat(min) : 0;
+  const hi = Number.isFinite(parseFloat(max)) ? parseFloat(max) : 1;
+  q = q.trim().toLowerCase();
+  if (!D.hasFlags) flag = "all";
+  const pf = D.cols.pred_flag, gf = D.cols.gt_flag;
+  const ids = [];
+  for (let i = 0; i < D.n; i++) {
+    const p = D.prob[i];
+    if (!(p >= lo && p <= hi)) continue;
+    if (q && !D.lower[i].includes(q)) continue;
+    if (flag !== "all") {
+      const pred = numeric("pred_flag", pf[i]), gt = numeric("gt_flag", gf[i]);
+      if (flag === "pred" && pred !== 1) continue;
+      if (flag === "gt" && gt !== 1) continue;
+      if (flag === "fp" && !(pred === 1 && gt === 0)) continue;
+      if (flag === "fn" && !(pred === 0 && gt === 1)) continue;
+    }
+    ids.push(i);
+  }
+  if (sort === "prob_desc") ids.sort((a, b) => D.prob[b] - D.prob[a]);
+  else if (sort === "prob_asc") ids.sort((a, b) => D.prob[a] - D.prob[b]);
+  return ids;
+}
+
+function rowRecord(id) {
+  const r = { _id: id };
+  for (const c of D.headers) r[c] = displayValue(c, D.cols[c][id]);
+  if (D.edits.size) r._edited = D.headers.filter(c => D.edits.has(editKey(id, c)));
+  return r;
+}
+
+function downloadCSV() {
+  const lines = [D.rawHeaders.map(csvField).join(",")];
+  const cols = D.headers.map(h => D.cols[h]);
+  for (let i = 0; i < D.n; i++) lines.push(cols.map(col => csvField(col[i])).join(","));
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = D.name.replace(/\.[^.]*$/, "") + "_edited.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  D.dirty = false;
+}
+
+// ======================================================================
+// UI
+// ======================================================================
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+// --- open-file view ---
+const fileInput = $("file"), drop = $("drop"), go = $("go");
+const updateFile = () => { $("fname").textContent = fileInput.files[0]?.name || ""; go.disabled = !fileInput.files.length; };
+fileInput.addEventListener("change", updateFile);
+["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { if (e.dataTransfer.files.length) { fileInput.files = e.dataTransfer.files; updateFile(); } });
+
+function showUploadError(msg) { $("uploadErr").textContent = msg; $("uploadErr").hidden = !msg; }
+
+go.addEventListener("click", async () => {
+  const f = fileInput.files[0];
+  if (!f) return;
+  go.disabled = true; go.textContent = "Loading…"; showUploadError("");
+  await new Promise(r => setTimeout(r, 30));  // let "Loading…" paint before the parse blocks
+  try {
+    loadCSV(await f.text(), f.name);
+    showViewer();
+  } catch (e) {
+    D = null;
+    showUploadError(`Couldn't load ${f.name}: ${e.message}`);
+  } finally {
+    go.disabled = !fileInput.files.length; go.textContent = "Open";
+  }
+});
+
+$("resetBtn").addEventListener("click", () => {
+  if (D.dirty && !confirm(`You have edits that will be lost unless you download the CSV first. Continue?`)) return;
+  D = null;
+  $("list").innerHTML = ""; $("groups").innerHTML = ""; $("datalists").innerHTML = "";
+  fileInput.value = ""; updateFile();
+  $("viewer").hidden = true; $("uploadView").hidden = false;
+});
+
+window.addEventListener("beforeunload", e => { if (D && D.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+// --- color scale: pale yellow -> orange -> deep red (sequential) ---
+const STOPS = [[255,255,255],[254,232,160],[253,174,97],[240,100,50],[190,30,30]];
+function colorFor(p) {
+  p = Math.max(0, Math.min(1, p));
+  const x = p * (STOPS.length - 1), i = Math.min(Math.floor(x), STOPS.length - 2), t = x - i;
+  return STOPS[i].map((a, k) => Math.round(a + (STOPS[i+1][k] - a) * t));
+}
+function styleFor(p) {
+  if (p == null) return "";
+  if ($("threshold").checked && p < parseFloat($("thresh").value)) return "";
+  const [r,g,b] = colorFor(p);
+  const lum = (0.299*r + 0.587*g + 0.114*b);
+  return `background: rgb(${r},${g},${b}); color: ${lum < 150 ? "#fff" : "#1d1d1b"};`;
+}
+$("legend").style.background =
+  `linear-gradient(to right, ${STOPS.map(c => `rgb(${c.join(",")})`).join(",")})`;
+
+// --- column toggles (built per loaded file) ---
+let visible = new Set(), COL_ORDER = [];
+function saveCols() { store.set("visibleCols", [...visible]); }
+function setBoxes(boxes, on) {
+  boxes.forEach(cb => { cb.checked = on; on ? visible.add(cb.value) : visible.delete(cb.value); });
+  saveCols(); render();
+}
+function buildColumnToggles() {
+  visible = new Set(store.get("visibleCols", DEFAULT_VISIBLE.filter(c => D.headers.includes(c))));
+  $("groups").innerHTML = Object.entries(D.groups).map(([g, cols], k) => `
+    <details class="group" ${k === 0 ? "open" : ""}>
+      <summary>${esc(g)} <span><button class="mini" data-g="${k}" data-v="1">all</button><button class="mini" data-g="${k}" data-v="0">none</button></span></summary>
+      <div class="cols" data-group="${k}">
+        ${cols.map(c => `<label><input type="checkbox" class="colbox" value="${esc(c)}"> ${esc(c)}</label>`).join("")}
+      </div>
+    </details>`).join("");
+  document.querySelectorAll(".colbox").forEach(cb => {
+    cb.checked = visible.has(cb.value);
+    cb.addEventListener("change", () => { cb.checked ? visible.add(cb.value) : visible.delete(cb.value); saveCols(); render(); });
+  });
+  document.querySelectorAll(".mini[data-g]").forEach(b => b.addEventListener("click", e => {
+    e.preventDefault(); e.stopPropagation();
+    setBoxes(document.querySelectorAll(`.cols[data-group="${b.dataset.g}"] .colbox`), b.dataset.v === "1");
+  }));
+  COL_ORDER = [...document.querySelectorAll(".colbox")].map(cb => cb.value);
+}
+$("allOn").onclick = () => setBoxes(document.querySelectorAll(".colbox"), true);
+$("allOff").onclick = () => setBoxes(document.querySelectorAll(".colbox"), false);
+
+// --- rows (infinite scroll over a fixed list of matching row ids) ---
+// The matching order is computed once per filter change and reused while
+// scrolling, so editing a row out of the current filter doesn't shift rows.
+const BATCH = 100;
+let ids = [], rows = [], done = false;
+let lastPassage = null;  // passage of the last rendered row, for break headers across batches
+
+function queryParams() {
+  return { sort: $("sort").value, min: $("min").value, max: $("max").value, q: $("q").value, flag: $("flag").value };
+}
+
+function loadMore() {
+  while (D && !done) {
+    const start = rows.length;
+    const batch = ids.slice(start, start + BATCH).map(rowRecord);
+    rows.push(...batch);
+    done = rows.length >= ids.length;
+    appendRows(batch, start);
+    // Stop once the screen is filled; the scroll observer loads the rest.
+    if ($("sentinel").getBoundingClientRect().top > window.innerHeight + 600) break;
+  }
+  updateStatus();
+}
+
+function resetAndLoad() {
+  ids = matchingIds(queryParams());
+  rows = []; done = false; lastPassage = null;
+  document.body.classList.toggle("compact", $("compact").checked);
+  $("list").innerHTML = "";
+  window.scrollTo(0, 0);
+  loadMore();
+}
+
+function chipHtml(r, i, c) {
+  const v = r[c];
+  const info = D.colInfo[c] || {};
+  const cls = ["chip"];
+  if ((v === 1 || v === true) && /flag|speaker_type/.test(c)) cls.push("on");
+  if (info.editable) cls.push("editable");
+  if (r._edited && r._edited.includes(c)) cls.push("edited");
+  const title = info.editable ? "Click to edit" : "Read-only";
+  return `<span class="${cls.join(" ")}" data-i="${i}" data-c="${esc(c)}" title="${title}"><b>${esc(c)}</b> ${v == null ? "—" : esc(v)}</span>`;
+}
+
+function rowsToHtml(batch, start = 0) {
+  const cols = COL_ORDER.filter(c => visible.has(c));
+  const showBreaks = $("passages").checked && $("sort").value === "file";
+  let html = "";
+  batch.forEach((r, k) => {
+    if (showBreaks && r.passage_no !== undefined && r.passage_no !== lastPassage) {
+      html += `<div class="divider">Passage ${esc(r.passage_no)}${r.day != null ? " · day " + esc(r.day) : ""}</div>`;
+    }
+    lastPassage = r.passage_no;
+    const chips = cols.map(c => chipHtml(r, start + k, c)).join("");
+    html += `<div class="card">
+      <span class="score">${r.prob != null ? r.prob.toFixed(3) : "—"}</span><span class="sent" style="${styleFor(r.prob)}">${esc(r.sentence ?? "")}</span>
+      <div class="meta">${chips}</div>
+    </div>`;
+  });
+  return html;
+}
+
+function updateStatus() {
+  $("status").textContent = `${ids.length.toLocaleString()} matching sentences · showing ${rows.length.toLocaleString()}`;
+  $("sentinel").textContent = done ? (rows.length ? "End of results" : "No sentences match.") : "";
+}
+
+// Append a new batch without touching what's already on screen.
+function appendRows(batch, start) {
+  $("list").insertAdjacentHTML("beforeend", rowsToHtml(batch, start));
+}
+
+// Re-draw everything already loaded (used when display options or columns change).
+function render() {
+  if (!D) return;
+  document.body.classList.toggle("compact", $("compact").checked);
+  lastPassage = null;
+  $("list").innerHTML = rowsToHtml(rows);
+  updateStatus();
+}
+
+// --- editing ---
+// One <datalist> of suggested values per low-cardinality column.
+let datalistId = {};
+function buildDatalists() {
+  datalistId = {};
+  $("datalists").innerHTML = "";
+  Object.entries(D.colInfo).forEach(([c, info], k) => {
+    if (!info.editable || !info.options.length) return;
+    const dl = document.createElement("datalist");
+    dl.id = datalistId[c] = "dl-" + k;
+    dl.innerHTML = info.options.map(o => `<option value="${esc(o)}">`).join("");
+    $("datalists").appendChild(dl);
+  });
+}
+function addSuggestion(c, value) {
+  const info = D.colInfo[c];
+  if (!datalistId[c] || value == null || info.options.includes(String(value))) return;
+  info.options.push(String(value));
+  $(datalistId[c]).insertAdjacentHTML("beforeend", `<option value="${esc(value)}">`);
+}
+
+let toastTimer;
+function toast(msg) {
+  $("toast").textContent = msg;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 3500);
+}
+
+function redraw(chip, r, i, c) {
+  if (chip.isConnected) chip.outerHTML = chipHtml(r, i, c);  // may have been re-rendered meanwhile
+}
+
+function startEdit(chip) {
+  const i = +chip.dataset.i, c = chip.dataset.c, r = rows[i];
+  const shown = r[c] == null ? "" : String(r[c]);
+  chip.classList.add("editing");
+  chip.innerHTML = `<b>${esc(c)}</b> <input class="cell" value="${esc(shown)}"${datalistId[c] ? ` list="${datalistId[c]}"` : ""}>`;
+  const input = chip.querySelector("input");
+  input.focus(); input.select();
+  let finished = false;
+  const finish = save => {
+    if (finished) return;
+    finished = true;
+    const value = input.value;
+    if (!save || value.trim() === shown) { redraw(chip, r, i, c); return; }
+    try {
+      const res = applyEdit(r._id, c, value);
+      r[c] = res.value;
+      r._edited = (r._edited || []).filter(x => x !== c);
+      if (res.edited) r._edited.push(c);
+      $("nEdits").textContent = D.edits.size;
+      addSuggestion(c, res.value);
+    } catch (err) {
+      toast("Not saved: " + err.message);
+    }
+    redraw(chip, r, i, c);
+  };
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
+$("list").addEventListener("click", e => {
+  const chip = e.target.closest(".chip.editable");
+  if (chip && !chip.classList.contains("editing")) startEdit(chip);
+});
+
+$("download").addEventListener("click", downloadCSV);
+
+new IntersectionObserver(entries => {
+  if (entries.some(e => e.isIntersecting)) loadMore();
+}, { rootMargin: "600px" }).observe($("sentinel"));
+
+window.addEventListener("scroll", () => {
+  $("top").style.display = window.scrollY > 800 ? "" : "none";
+}, { passive: true });
+$("top").onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+
+// --- controls ---
+const reload = () => { if (D) resetAndLoad(); persist(); };
+["sort","flag","min","max"].forEach(id => $(id).addEventListener("change", reload));
+let qTimer; $("q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(reload, 300); });
+["threshold","thresh","compact","passages"].forEach(id => $(id).addEventListener("change", () => { render(); persist(); }));
+
+const CONTROL_IDS = ["sort","flag","min","max","q","thresh"];
+const CHECK_IDS = ["threshold","compact","passages"];
+function persist() {
+  const s = {}; CONTROL_IDS.forEach(id => s[id] = $(id).value); CHECK_IDS.forEach(id => s[id] = $(id).checked);
+  store.set("controls", s);
+}
+const saved = store.get("controls", null);
+if (saved) { CONTROL_IDS.forEach(id => { if (saved[id] != null) $(id).value = saved[id]; }); CHECK_IDS.forEach(id => { if (saved[id] != null) $(id).checked = saved[id]; }); }
+
+function showViewer() {
+  $("fileInfo").textContent = `${D.name} · ${D.n.toLocaleString()} sentences`;
+  $("nEdits").textContent = "0";
+  $("flagLabel").hidden = !D.hasFlags;
+  buildColumnToggles();
+  buildDatalists();
+  $("uploadView").hidden = true;
+  $("viewer").hidden = false;
+  resetAndLoad();
+}
+</script>
+</body>
+</html>
